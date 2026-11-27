@@ -384,13 +384,9 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-heigh
       <div id="akun-list"></div>
     </div>
 
-    <div class="card">
-      <h3>Kantong di BRI</h3>
-      <div id="kantong-list"></div>
-      <div style="display:flex;gap:8px;margin-top:14px">
-        <button class="btn ghost" style="font-size:14px;padding:11px" data-pocket="tabungan">Sisihkan ke tabungan</button>
-        <button class="btn ghost" style="font-size:14px;padding:11px" data-pocket="investasi">Sisihkan ke investasi</button>
-      </div>
+    <div style="display:flex;gap:9px;margin-top:14px">
+      <button class="btn ghost" style="font-size:14px;padding:11px" data-simpan="Tabungan">Sisihkan ke tabungan</button>
+      <button class="btn ghost" style="font-size:14px;padding:11px" data-simpan="Investasi">Sisihkan ke investasi</button>
     </div>
 
     <div class="card">
@@ -443,14 +439,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-heigh
   <div id="f-tujuan" class="field" hidden>
     <label>Ke mana</label>
     <select id="sel-tujuan"></select>
-  </div>
-
-  <div id="f-kantong" class="field" hidden>
-    <label>Kantong</label>
-    <div class="seg" style="grid-template-columns:1fr 1fr" id="kantong-seg">
-      <button data-kantong="tabungan">Tabungan</button>
-      <button data-kantong="investasi">Investasi</button>
-    </div>
   </div>
 
   <div class="field"><label for="tgl">Tanggal</label><input id="tgl" type="date"></div>
@@ -668,7 +656,7 @@ const AKUN_AWAL = [
   {nama:'BNI',          jenis:'bank',   pemilik:'dia', urutan:5},
   {nama:'Tunai',        jenis:'tunai',  pemilik:'dia', urutan:6}
 ];
-const AKUN_KANTONG = 'BRI';   // kantong tabungan & investasi diambil dari saldo rekening ini
+const AKUN_KANTONG = 'BRI';   // rekening asal saat menyisihkan ke Tabungan / Investasi
 /* Warna donat. Dua set supaya tetap terbaca di mode terang maupun gelap. */
 const WARNA_TERANG = ['#E0A049','#3B8372','#A8564A','#55789E','#7E6EA3','#A8805F','#5F9079'];
 const WARNA_GELAP  = ['#E8AE5C','#5FA893','#CE7D6E','#7A9BC4','#A396C8','#C49E7A','#83AD96'];
@@ -682,7 +670,7 @@ const $  = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
 let AKUN = [], TRX = [], ME = null, NAMA = '';
-let form = {jenis:'keluar', kategori:null, sumber:null, untuk:'bersama', kantong:null, arah:1};
+let form = {jenis:'keluar', kategori:null, sumber:null, untuk:'bersama'};
 let cursor = new Date();
 let editId = null;
 let SAYA = 'aku';          // pemilik rekening untuk user yang sedang login
@@ -718,8 +706,17 @@ function saldoAkun(id){
   return s;
 }
 const totalUang = () => AKUN.filter(a=>a.aktif).reduce((s,a)=>s+saldoAkun(a.id),0);
-const kantongSaldo = k => TRX.filter(t=>t.jenis==='alokasi'&&t.kantong===k)
-                              .reduce((s,t)=>s+Number(t.jumlah)*(t.arah||1),0);
+/* Berapa yang masuk ke rekening simpanan pada rentang transaksi tertentu */
+function masukSimpanan(rows){
+  const simpanan = new Set(AKUN.filter(a=>a.jenis==='simpanan').map(a=>a.id));
+  return rows.reduce((s,t)=>{
+    if(t.jenis!=='pindah') return s;
+    const j = Number(t.jumlah);
+    if(simpanan.has(t.tujuan_id)) return s + j;
+    if(simpanan.has(t.akun_id))   return s - j;
+    return s;
+  }, 0);
+}
 
 /* ---------- muat data ---------- */
 async function muat(){
@@ -756,15 +753,6 @@ function renderHome(){
             <span class="vl ${s<0?'neg':''}">${rpS(s)}</span></div>`;
   }).join('');
 
-  const bri = cariAkun(AKUN_KANTONG,'aku');
-  const tab = kantongSaldo('tabungan'), inv = kantongSaldo('investasi');
-  const bebas = (bri ? saldoAkun(bri.id) : 0) - tab - inv;
-  $('#kantong-list').innerHTML = `
-    <div class="row"><span class="nm">Tabungan</span><span class="vl">${rpS(tab)}</span></div>
-    <div class="row"><span class="nm">Investasi</span><span class="vl">${rpS(inv)}</span></div>
-    <div class="row"><span class="nm muted">Sisa bebas di ${AKUN_KANTONG}</span>
-      <span class="vl ${bebas<0?'neg':'muted'}">${rpS(bebas)}</span></div>`;
-
   const jatahOrang = lajuHarian() / 2;   // jatah harian dibagi berdua
   $('#orang-baris').innerHTML = ['aku','dia'].map(kode=>{
     const o = ORG[kode] || {};
@@ -795,8 +783,6 @@ function barisTrx(t){
   else if(t.jenis==='keluar'){ nama = t.kategori || 'Pengeluaran'; tanda='−'; cls='neg'; }
   else if(t.jenis==='pindah'){
     nama = `${namaAkun(AKUN.find(x=>x.id===t.akun_id))} → ${namaAkun(AKUN.find(x=>x.id===t.tujuan_id))}`;
-  } else {
-    nama = (t.arah===-1?'Tarik dari ':'Sisihkan ke ') + t.kantong;
   }
   const tgl = new Date(t.tanggal+'T00:00').toLocaleDateString('id-ID',
                 arguments[1] ? {day:'numeric',month:'short',year:'numeric'}
@@ -810,7 +796,10 @@ function barisTrx(t){
 /* Rekening sendiri + yang dimiliki bersama. Rekening pasangan hanya muncul
    kalau user menekan "Tampilkan rekening Pho/Dany juga". */
 function isiAkun(){
-  const punyaku = AKUN.filter(a=>a.aktif && (semuaAkun || a.pemilik===SAYA || a.pemilik==='bersama'));
+  // Rekening simpanan hanya muncul di form Pindah, bukan saat belanja biasa
+  const belanja = AKUN.filter(a=>a.aktif && a.jenis!=='simpanan');
+  const punyaku = (form.jenis==='pindah' ? AKUN.filter(a=>a.aktif) : belanja)
+    .filter(a=> semuaAkun || a.pemilik===SAYA || a.pemilik==='bersama');
   const semua   = AKUN.filter(a=>a.aktif);
   const opt = list => list.map(a=>`<option value="${a.id}">${namaAkun(a)}</option>`).join('');
   const lama = $('#sel-akun').value;
@@ -841,24 +830,22 @@ function bukaForm(jenis, t){
            : id === 's-orang'   ? 'orang'
            : id === 's-akun'    ? 'akun' : 'home';
   editId = t ? t.id : null;
-  form = {jenis, kategori:null, sumber:null, untuk:null, kantong:null, arah:1};
+  form = {jenis, kategori:null, sumber:null, untuk:null};
   $('#amt').value=''; $('#note').value=''; $('#tgl').value = iso(new Date());
   err('#form-err','');
   $('#f-hapus').hidden = !t;
-  const judul = jenis==='masuk' ? 'Pemasukan' : jenis==='keluar' ? 'Pengeluaran' :
-                jenis==='pindah' ? 'Pindah uang' : 'Sisihkan uang';
+  const judul = jenis==='masuk' ? 'Pemasukan'
+              : jenis==='keluar' ? 'Pengeluaran' : 'Pindah uang';
   $('#form-title').textContent = t ? 'Ubah ' + judul.toLowerCase() : judul;
 
   $('#f-kategori').hidden = jenis!=='keluar';
   $('#f-untuk').hidden    = jenis!=='keluar';
   $('#f-sumber').hidden   = jenis!=='masuk';
-  $('#f-akun').hidden     = jenis==='alokasi';
+  $('#f-akun').hidden     = false;
   $('#f-tujuan').hidden   = jenis!=='pindah';
-  $('#f-kantong').hidden  = jenis!=='alokasi';
   $('#lbl-akun').textContent = jenis==='masuk' ? 'Masuk ke mana' : jenis==='pindah' ? 'Dari mana' : 'Bayar pakai';
 
   $$('#untuk-seg button').forEach(b=>b.setAttribute('aria-pressed','false'));
-  $$('#kantong-seg button').forEach(b=>b.setAttribute('aria-pressed','false'));
   $$('#kat-chips .chip, #sum-chips .chip').forEach(c=>c.setAttribute('aria-pressed','false'));
 
   // kalau catatan ini pakai rekening pasangan, buka dulu daftarnya
@@ -878,11 +865,10 @@ function bukaForm(jenis, t){
     $('#tgl').value = t.tanggal;
     $('#note').value = t.catatan || '';
     form.kategori = t.kategori; form.sumber = t.sumber;
-    form.untuk = t.untuk || null; form.kantong = t.kantong; form.arah = t.arah || 1;
+    form.untuk = t.untuk || null;
     $$('#kat-chips .chip:not(.tambah)').forEach(c=>c.setAttribute('aria-pressed', c.dataset.v===t.kategori));
     $$('#sum-chips .chip:not(.tambah)').forEach(c=>c.setAttribute('aria-pressed', c.dataset.v===t.sumber));
     $$('#untuk-seg button').forEach(b=>b.setAttribute('aria-pressed', b.dataset.untuk===form.untuk));
-    $$('#kantong-seg button').forEach(b=>b.setAttribute('aria-pressed', b.dataset.kantong===t.kantong));
     if(t.akun_id)   $('#sel-akun').value = t.akun_id;
     if(t.tujuan_id) $('#sel-tujuan').value = t.tujuan_id;
   }
@@ -1051,8 +1037,6 @@ function filterKategori(q){
 $('#kat-cari').addEventListener('input', e=>filterKategori(e.target.value));
 $('#untuk-seg').onclick = e=>{ const b=e.target.closest('button'); if(!b)return;
   $$('#untuk-seg button').forEach(o=>o.setAttribute('aria-pressed',o===b)); form.untuk=b.dataset.untuk; };
-$('#kantong-seg').onclick = e=>{ const b=e.target.closest('button'); if(!b)return;
-  $$('#kantong-seg button').forEach(o=>o.setAttribute('aria-pressed',o===b)); form.kantong=b.dataset.kantong; };
 
 $('#btn-save').onclick = async ()=>{
   const j = nilai();
@@ -1061,7 +1045,6 @@ $('#btn-save').onclick = async ()=>{
   if(form.jenis==='keluar' && !form.kategori) return err('#form-err','Pilih kategorinya dulu.');
   if(form.jenis==='keluar' && !form.untuk)    return err('#form-err','Pilih dulu ini pengeluaran untuk siapa.');
   if(form.jenis==='masuk'  && !form.sumber)   return err('#form-err','Pilih uangnya dari mana.');
-  if(form.jenis==='alokasi'&& !form.kantong)  return err('#form-err','Pilih kantongnya dulu.');
   if(form.jenis==='pindah' && $('#sel-akun').value===$('#sel-tujuan').value)
     return err('#form-err','Rekening asal dan tujuan tidak boleh sama.');
 
@@ -1071,9 +1054,7 @@ $('#btn-save').onclick = async ()=>{
     untuk: form.jenis==='keluar' ? form.untuk : null,
     kategori: form.jenis==='keluar' ? form.kategori : null,
     sumber:   form.jenis==='masuk'  ? form.sumber   : null,
-    kantong:  form.jenis==='alokasi'? form.kantong  : null,
-    arah:     form.jenis==='alokasi'? form.arah     : null,
-    akun_id:   form.jenis==='alokasi' ? null : Number($('#sel-akun').value),
+    akun_id:   Number($('#sel-akun').value),
     tujuan_id: form.jenis==='pindah'  ? Number($('#sel-tujuan').value) : null
   };
 
@@ -1121,8 +1102,11 @@ function tawarkanInvestasi(jumlahMasuk){
   $('#s-home .wrap').insertBefore(box, $('#s-home .actions').nextSibling);
   box.querySelector('#nudge-no').onclick = ()=>box.remove();
   box.querySelector('#nudge-ya').onclick = ()=>{
-    box.remove(); bukaForm('alokasi'); form.kantong='investasi';
-    $$('#kantong-seg button').forEach(b=>b.setAttribute('aria-pressed', b.dataset.kantong==='investasi'));
+    box.remove(); bukaForm('pindah');
+    const inv = AKUN.find(a=>a.nama==='Investasi' && a.jenis==='simpanan');
+    const bri = cariAkun(AKUN_KANTONG,'aku');
+    if(bri) $('#sel-akun').value   = bri.id;
+    if(inv) $('#sel-tujuan').value = inv.id;
     $('#amt').value = porsi.toLocaleString('id-ID');
   };
 }
@@ -1140,7 +1124,7 @@ function renderMonitor(){
   const rows = bulanTrx();
   const masuk  = rows.filter(t=>t.jenis==='masuk').reduce((s,t)=>s+Number(t.jumlah),0);
   const keluar = rows.filter(t=>t.jenis==='keluar').reduce((s,t)=>s+Number(t.jumlah),0);
-  const sisih  = rows.filter(t=>t.jenis==='alokasi').reduce((s,t)=>s+Number(t.jumlah)*(t.arah||1),0);
+  const sisih  = masukSimpanan(rows);
   $('#st-in').textContent = rp(masuk);
   $('#st-out').textContent = rp(keluar);
   $('#st-net').textContent = rpS(masuk-keluar);
@@ -1553,7 +1537,7 @@ function cocokCari(t, q){
   const angka = q.replace(/\D/g,'');
   if(angka && String(Math.round(Number(t.jumlah))).includes(angka)) return true;
   const teks = [
-    t.catatan, t.kategori, t.sumber, t.kantong,
+    t.catatan, t.kategori, t.sumber,
     namaAkun(AKUN.find(x=>x.id===t.akun_id)),
     t.tujuan_id ? namaAkun(AKUN.find(x=>x.id===t.tujuan_id)) : ''
   ].filter(Boolean).join(' ').toLowerCase();
@@ -1871,9 +1855,14 @@ document.addEventListener('click', e=>{
     else if(g==='kelola'){ renderKelola(); show('kelola'); }
     else bukaForm(g);
   }
-  const p = e.target.closest('[data-pocket]');
-  if(p){ bukaForm('alokasi'); form.kantong = p.dataset.pocket;
-         $$('#kantong-seg button').forEach(x=>x.setAttribute('aria-pressed', x.dataset.kantong===p.dataset.pocket)); }
+  const p = e.target.closest('[data-simpan]');
+  if(p){
+    bukaForm('pindah');
+    const tujuan = AKUN.find(a=>a.nama===p.dataset.simpan && a.jenis==='simpanan');
+    const bri    = cariAkun(AKUN_KANTONG,'aku');
+    if(bri)    $('#sel-akun').value   = bri.id;
+    if(tujuan) $('#sel-tujuan').value = tujuan.id;
+  }
 });
 
 /* ---------- setup saldo awal ---------- */
