@@ -705,7 +705,13 @@ function saldoAkun(id){
   }
   return s;
 }
-const totalUang = () => AKUN.filter(a=>a.aktif).reduce((s,a)=>s+saldoAkun(a.id),0);
+/* Uang yang benar-benar bisa dipakai. Rekening simpanan sengaja tidak ikut,
+   supaya tabungan tidak terlihat seperti uang belanja. */
+const totalUang = () => AKUN.filter(a=>a.aktif && a.jenis!=='simpanan')
+                            .reduce((s,a)=>s+saldoAkun(a.id),0);
+
+const totalSimpanan = () => AKUN.filter(a=>a.aktif && a.jenis==='simpanan')
+                                .reduce((s,a)=>s+saldoAkun(a.id),0);
 /* Berapa yang masuk ke rekening simpanan pada rentang transaksi tertentu */
 function masukSimpanan(rows){
   const simpanan = new Set(AKUN.filter(a=>a.jenis==='simpanan').map(a=>a.id));
@@ -745,11 +751,16 @@ function renderHome(){
   el.textContent = sembunyi ? 'Rp ••••••' : rpS(totalUang());
   el.classList.toggle('samar', sembunyi);
 
-  $('#total-sub').textContent = 'Semua rekening dan uang tunai';
+  const disimpan = totalSimpanan();
+  $('#total-sub').textContent = disimpan
+    ? `Di luar ${rp(disimpan)} yang sudah disisihkan`
+    : 'Semua rekening dan uang tunai';
 
   $('#akun-list').innerHTML = AKUN.filter(a=>a.aktif).map(a=>{
     const s = saldoAkun(a.id);
-    return `<div class="row" data-sesuaikan="${a.id}"><span class="nm">${namaAkun(a)}</span>
+    const ket = a.jenis==='simpanan'
+      ? `<br><span class="muted tiny">tidak dihitung di sisa uang</span>` : '';
+    return `<div class="row" data-sesuaikan="${a.id}"><span class="nm">${namaAkun(a)}${ket}</span>
             <span class="vl ${s<0?'neg':''}">${rpS(s)}</span></div>`;
   }).join('');
 
